@@ -12,15 +12,17 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/madewithlove/terraform-provider-laravelforge/internal/forge"
 )
 
@@ -123,8 +125,10 @@ func RequiresReplace(attrs map[string]schema.Attribute, names ...string) {
 			a.PlanModifiers = append(a.PlanModifiers, setplanmodifier.RequiresReplace())
 			attrs[name] = a
 		case schema.SingleNestedAttribute:
-			a.PlanModifiers = append(a.PlanModifiers, objectplanmodifier.RequiresReplace())
-			attrs[name] = a
+			// No plan modifier: the generated custom object types can't convert an
+			// unknown or null object back ("<field> is missing from object"), which
+			// every plan modifier on the attribute triggers. Resources call
+			// RequiresReplaceNested from ModifyPlan for these attributes instead.
 		}
 	}
 }
@@ -336,4 +340,51 @@ func ParseID(id string, parts int) ([]string, error) {
 // ParseInt64 parses a string segment of an import ID into an int64.
 func ParseInt64(s string) (int64, error) {
 	return strconv.ParseInt(s, 10, 64)
+}
+
+// NullUnknowns replaces every value still unknown in state with null. Call it
+// after setting state in Create/Update: Optional+Computed inputs that weren't
+// configured and that the API doesn't return otherwise stay unknown, Terraform
+// rejects the result, and the newly created object is left untracked.
+func NullUnknowns(state *tfsdk.State) diag.Diagnostics {
+	var diags diag.Diagnostics
+	raw, err := tftypes.Transform(state.Raw, func(_ *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
+		if !v.IsKnown() {
+			return tftypes.NewValue(v.Type(), nil), nil
+		}
+		return v, nil
+	})
+	if err != nil {
+		diags.AddError("Unable to finalise state", err.Error())
+		return diags
+	}
+	state.Raw = raw
+	return diags
+}
+
+// RequiresReplaceNested forces replacement when any of the named single nested
+// attributes changes. It compares the raw plan and state values, so it works
+// with the generated custom object types (see RequiresReplace). Call it from
+// the resource's ModifyPlan.
+func RequiresReplaceNested(req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, names ...string) {
+	// Nothing to replace on create or destroy.
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	for _, name := range names {
+		p := tftypes.NewAttributePath().WithAttributeName(name)
+		planned, _, err := tftypes.WalkAttributePath(req.Plan.Raw, p)
+		if err != nil {
+			continue
+		}
+		prior, _, err := tftypes.WalkAttributePath(req.State.Raw, p)
+		if err != nil {
+			continue
+		}
+		pv, ok1 := planned.(tftypes.Value)
+		sv, ok2 := prior.(tftypes.Value)
+		if ok1 && ok2 && !pv.Equal(sv) {
+			resp.RequiresReplace = append(resp.RequiresReplace, path.Root(name))
+		}
+	}
 }

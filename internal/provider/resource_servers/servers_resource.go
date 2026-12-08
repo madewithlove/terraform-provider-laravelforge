@@ -23,6 +23,7 @@ var (
 	_ resource.Resource                = (*serversResource)(nil)
 	_ resource.ResourceWithConfigure   = (*serversResource)(nil)
 	_ resource.ResourceWithImportState = (*serversResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*serversResource)(nil)
 )
 
 // NewServersResource returns a new servers resource.
@@ -53,13 +54,18 @@ func (r *serversResource) Schema(ctx context.Context, _ resource.SchemaRequest, 
 		"name", "cloud_provider", "type", "ubuntu_version",
 		"add_key_to_source_control", "credential_id", "database", "database_type",
 		"php_version", "recipe_id", "tags", "team_id",
-		"akamai", "aws", "custom", "hetzner", "laravel", "ocean2", "vultr",
 	)
 
 	providerutil.UseStateForUnknown(s.Attributes, "id", "server")
 
 	s.MarkdownDescription = "Manages a Forge server. Supports both standard cloud providers and custom VPS configurations."
 	resp.Schema = s
+}
+
+// ModifyPlan forces replacement when a nested block changes (see
+// providerutil.RequiresReplaceNested).
+func (r *serversResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	providerutil.RequiresReplaceNested(req, resp, "akamai", "aws", "custom", "hetzner", "laravel", "ocean2", "vultr")
 }
 
 func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -71,7 +77,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
 
 	body := map[string]any{
 		"name":           plan.Name.ValueString(),
-		"cloud_provider": plan.CloudProvider.ValueString(),
+		"provider":       plan.CloudProvider.ValueString(), // the API field is "provider"
 		"type":           plan.Type.ValueString(),
 		"ubuntu_version": plan.UbuntuVersion.ValueString(),
 	}
@@ -133,6 +139,7 @@ func (r *serversResource) Create(ctx context.Context, req resource.CreateRequest
 
 	data.apply(&plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	resp.Diagnostics.Append(providerutil.NullUnknowns(&resp.State)...)
 }
 
 func (r *serversResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
