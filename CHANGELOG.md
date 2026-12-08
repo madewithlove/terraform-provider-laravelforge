@@ -6,6 +6,21 @@ on [Keep a Changelog](https://keepachangelog.com/), and the provider follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `laravelforge_servers` can be created. Planning failed with
+  "`<field> is missing from object`" for the cloud-provider blocks that aren't
+  set (`akamai`, `aws`, ...): the replace-on-change plan modifier round-trips
+  nested blocks through generated types that can't hold an unknown object.
+  Replacement for nested blocks is now decided in `ModifyPlan` from raw values,
+  without changing generated code. `laravelforge_domain_certificates` had the
+  same problem with `clone`, `csr`, `existing` and `letsencrypt`.
+- Creating a server sends the cloud provider as `provider`, the field Forge's
+  API requires; `cloud_provider` was rejected with HTTP 422.
+- After creating a server, inputs that weren't configured and aren't returned
+  by the API are stored as null instead of unknown. Terraform rejected the
+  unknown values, leaving the new (billed) server untracked.
+
 ## [1.1.0] — 2026-11-02
 
 ### Fixed

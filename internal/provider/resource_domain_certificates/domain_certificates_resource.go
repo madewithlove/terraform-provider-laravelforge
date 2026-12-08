@@ -21,6 +21,7 @@ var (
 	_ resource.Resource                = (*domainCertificatesResource)(nil)
 	_ resource.ResourceWithConfigure   = (*domainCertificatesResource)(nil)
 	_ resource.ResourceWithImportState = (*domainCertificatesResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*domainCertificatesResource)(nil)
 )
 
 // NewDomainCertificatesResource returns a new domain_certificates resource.
@@ -49,7 +50,7 @@ func (r *domainCertificatesResource) Schema(ctx context.Context, _ resource.Sche
 	providerutil.Required(s.Attributes, "server")
 	providerutil.Required(s.Attributes, "site")
 	providerutil.Required(s.Attributes, "domain_record")
-	providerutil.RequiresReplace(s.Attributes, "type", "clone", "csr", "existing", "letsencrypt")
+	providerutil.RequiresReplace(s.Attributes, "type")
 	providerutil.UseStateForUnknown(s.Attributes, "id")
 
 	s.MarkdownDescription = "Manages the SSL certificate for a site domain."
@@ -60,6 +61,12 @@ func (r *domainCertificatesResource) Schema(ctx context.Context, _ resource.Sche
 func (r *domainCertificatesResource) path(organization string, server, site, domainRecord int64) string {
 	return fmt.Sprintf("/orgs/%s/servers/%d/sites/%d/domains/%d/certificate",
 		organization, server, site, domainRecord)
+}
+
+// ModifyPlan forces replacement when a nested block changes (see
+// providerutil.RequiresReplaceNested).
+func (r *domainCertificatesResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	providerutil.RequiresReplaceNested(req, resp, "clone", "csr", "existing", "letsencrypt")
 }
 
 func (r *domainCertificatesResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
